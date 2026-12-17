@@ -190,18 +190,21 @@ The bot ships with a `seed-images/` folder containing confirmed scam samples, so
 When a scam slips through, teach the bot without waiting for the AI to see it again:
 
 ```bash
-npm run scam -- <image-url-or-file>
+npm run scam
 ```
 
-It accepts Discord CDN links and local image files, several at a time:
+With no arguments it asks for the images and reads what you paste, one per line, until you press Enter on an empty line. This is the recommended way: the shell never parses what you paste, so Discord links keep their `&` separators and paths keep their spaces. Both would otherwise be split before the script ever ran.
+
+Links and paths can still be passed as arguments when they are quoted, which is what scripts should do:
 
 ```bash
-npm run scam -- https://cdn.discordapp.com/attachments/.../image.png
+npm run scam -- "https://cdn.discordapp.com/attachments/.../image.png?ex=...&is=...&hm=..."
 npm run scam -- ./samples/fake-giveaway.png ./samples/fake-airdrop.jpg
 ```
 
 Each image is downloaded (or read from disk), hashed with SHA-256 and pHash, written to `scam_images` and archived in `learned-images/`, exactly as if the AI had confirmed it, and with no AI call. Images already in the database are reported and skipped.
 
+- An unquoted argument that arrives as a Discord link stripped of its signature is recognised, and the script asks you to paste the whole one instead of failing with an unexplained 404. An unquoted path with spaces is reassembled when the pieces only exist as a single file.
 - Discord CDN links are signed and expire about 24 hours after they're issued, so use them while they're fresh. The link is only stored as a label; what makes the knowledge durable is the archived file.
 - If the new image is already within `PHASH_THRESHOLD` of a stored one, the script says so: the bot was probably catching it already.
 
