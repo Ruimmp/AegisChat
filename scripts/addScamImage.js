@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const readline = require('readline');
 const { log } = require('../src/utils/logger');
 const { downloadImageBuffer, computeImageHash } = require('../src/utils/imageDownloader');
 const { computePerceptualHash } = require('../src/utils/perceptualHash');
@@ -14,7 +15,51 @@ const MIME_BY_EXTENSION = {
   '.gif': 'image/gif',
 };
 
+const SIGNED_LINK_PARAMS = ['ex', 'is', 'hm'];
+
 const isHttpUrl = (source) => /^https?:\/\//i.test(source);
+
+const clean = (value) =>
+  value
+    .trim()
+    .replace(/^[\s'"<]+/, '')
+    .replace(/[\s'">]+$/, '');
+
+let prompter = null;
+
+const ask = (question) => {
+  if (!prompter) prompter = readline.createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => {
+    prompter.question(question, (answer) => resolve(clean(answer)));
+    prompter.once('close', () => resolve(''));
+  });
+};
+
+const closePrompter = () => {
+  if (prompter) prompter.close();
+};
+
+// The shell splits an unquoted link on '&', so 'ex' survives and the signature does not.
+const hasLostItsSignature = (source) => {
+  let url;
+  try {
+    url = new URL(source);
+  } catch {
+    return false;
+  }
+
+  if (!/(^|\.)discord(app)?\.(com|net)$/i.test(url.hostname)) return false;
+
+  const present = SIGNED_LINK_PARAMS.filter((param) => url.searchParams.has(param));
+  return present.length > 0 && present.length < SIGNED_LINK_PARAMS.length;
+};
+
+const resolveSource = async (source) => {
+  if (!hasLostItsSignature(source)) return source;
+
+  log.warn('This Discord link lost part of its signature to the shell, which splits it on "&", and would come back as a 404.');
+  return ask('Paste the full link here (the shell will not touch it), or press Enter to skip: ');
+};
 
 const readSource = async (source) => {
   if (isHttpUrl(source)) {
@@ -41,9 +86,15 @@ const readSource = async (source) => {
 
 // Same path the detector takes after a positive verdict, minus the AI call.
 const addSource = async (source) => {
-  const image = await readSource(source);
-  if (!image) {
+  const target = await resolveSource(source);
+  if (!target) {
     log.warn(`Skipped: ${source}`);
+    return false;
+  }
+
+  const image = await readSource(target);
+  if (!image) {
+    log.warn(`Skipped: ${target}`);
     return false;
   }
 
@@ -66,12 +117,34 @@ const addSource = async (source) => {
   return true;
 };
 
+const joinSplitPath = (sources) => {
+  if (sources.length < 2 || sources.some(isHttpUrl)) return sources;
+
+  const joined = sources.join(' ');
+  const everyPieceExists = sources.every((source) => fs.existsSync(path.resolve(source)));
+  if (everyPieceExists || !fs.existsSync(path.resolve(joined))) return sources;
+
+  log.info(`Treating the arguments as one path with spaces: ${joined}`);
+  return [joined];
+};
+
+const askForSources = async () => {
+  log.info('Paste one image link or file path per line. Press Enter on an empty line to start.');
+  const sources = [];
+  for (;;) {
+    const answer = await ask(sources.length === 0 ? 'Image: ' : 'Another one (Enter to finish): ');
+    if (!answer) return sources;
+    sources.push(answer);
+  }
+};
+
 const main = async () => {
-  const sources = process.argv.slice(2);
+  let sources = joinSplitPath(process.argv.slice(2).map(clean).filter(Boolean));
+
+  if (sources.length === 0) sources = await askForSources();
 
   if (sources.length === 0) {
-    log.info('Usage: npm run scam -- <image-url-or-file> [more...]');
-    log.info('Accepts Discord CDN links (they expire about 24h after being issued) and local image files.');
+    log.info('Nothing to add. Run "npm run scam" with no arguments to paste links, or pass them as quoted arguments.');
     return;
   }
 
@@ -84,7 +157,9 @@ const main = async () => {
   if (added === 0) process.exitCode = 1;
 };
 
-main().catch((err) => {
-  log.error(`Failed to add scam image: ${err.message}`);
-  process.exit(1);
-});
+main()
+  .catch((err) => {
+    log.error(`Failed to add scam image: ${err.message}`);
+    process.exitCode = 1;
+  })
+  .finally(closePrompter);
