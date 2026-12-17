@@ -185,6 +185,26 @@ The bot ships with a `seed-images/` folder containing confirmed scam samples, so
 - Can also be run standalone: `npm run seed`.
 - Override the folder with `SEED_IMAGES_DIR=/path/to/images` (useful if you'd rather keep your own samples out of git).
 
+### Adding a scam image by hand
+
+When a scam slips through, teach the bot without waiting for the AI to see it again:
+
+```bash
+npm run scam -- <image-url-or-file>
+```
+
+It accepts Discord CDN links and local image files, several at a time:
+
+```bash
+npm run scam -- https://cdn.discordapp.com/attachments/.../image.png
+npm run scam -- ./samples/fake-giveaway.png ./samples/fake-airdrop.jpg
+```
+
+Each image is downloaded (or read from disk), hashed with SHA-256 and pHash, written to `scam_images` and archived in `learned-images/`, exactly as if the AI had confirmed it, and with no AI call. Images already in the database are reported and skipped.
+
+- Discord CDN links are signed and expire about 24 hours after they're issued, so use them while they're fresh. The link is only stored as a label; what makes the knowledge durable is the archived file.
+- If the new image is already within `PHASH_THRESHOLD` of a stored one, the script says so: the bot was probably catching it already.
+
 ### Removing a wrongly-flagged hash
 
 If an image gets flagged incorrectly (false positive), remove it from the local database with:
@@ -228,6 +248,7 @@ AegisChat/
 │   └── PULL_REQUEST_TEMPLATE.md
 ├── scripts/
 │   ├── seedScamImages.js       # Pre-populates the local DB from seed-images/ and learned-images/
+│   ├── addScamImage.js         # Adds an image to the local DB by URL or path (npm run scam)
 │   └── removeScamImage.js      # Lists/removes a wrongly-flagged hash (npm run unscam)
 ├── seed-images/                # Bundled scam image samples used to pre-populate the local DB
 ├── learned-images/             # Scam images archived at runtime
